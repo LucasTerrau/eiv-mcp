@@ -1,0 +1,57 @@
+# Roda o lint e os testes com a API simulada, depois repete a conversa
+# com a API controle-eiv de verdade, usando a imagem publicada por ela.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    name: Testes (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.14']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Instalar
+        run: pip install -e ".[dev]"
+      - name: Lint e formatação
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Testes com a API simulada
+        run: pytest -m "not integracao"
+
+  integracao:
+    name: Integração com o controle-eiv
+    needs: testes
+    runs-on: ubuntu-latest
+    services:
+      api:
+        image: ghcr.io/lucasterrau/controle-eiv:latest
+        ports: ['8080:8080']
+    env:
+      EIV_API_URL: http://localhost:8080
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Instalar
+        run: pip install -e ".[dev]"
+      - name: Esperar a API subir
+        run: curl --silent --fail --retry 30 --retry-delay 2 --retry-all-errors "$EIV_API_URL/actuator/health"
+      - name: Testes com a API de verdade
+        run: pytest -m integracao
